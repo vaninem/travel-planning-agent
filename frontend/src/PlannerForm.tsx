@@ -2,7 +2,7 @@ import { CalendarDays, ChevronDown, Compass, Info, MapPin, Sparkles, Users, Uten
 import type { FormEvent } from 'react';
 import { useState } from 'react';
 import { transportLabels } from './api';
-import type { ConfigStatus, Strategy, Transport, TripRequest } from './api';
+import type { ConfigStatus, HotelPreferences, Strategy, Transport, TripRequest } from './api';
 
 const interestOptions = ['经典地标', '博物馆', '美食', '自然风光', '亲子', '室内游'];
 const mealAmount = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 2});
@@ -31,6 +31,7 @@ export function PlannerForm({submitting, configStatus, hotelPricingAvailable, de
   const [interests, setInterests] = useState(['经典地标', '美食']);
   const [transport, setTransport] = useState<Transport>('transit');
   const [hotel, setHotel] = useState(true);
+  const [hotelPreferences, setHotelPreferences] = useState<HotelPreferences>({});
   const [budget, setBudget] = useState('');
   const [mealRate, setMealRate] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
@@ -61,6 +62,7 @@ export function PlannerForm({submitting, configStatus, hotelPricingAvailable, de
       budget: budget ? Number(budget) : null, transport, hotel, notes: notes.trim(),
       ...(mealRate ? {meals_per_person_day: Number(mealRate)} : {}),
       pace, required_places: requiredPlaces, avoid_outdoors_in_rain: preferIndoor,
+      ...(hotel ? {hotel_preferences: hotelPreferences} : {}),
     }, strategy);
   }
   return <section className="panel form-panel" aria-labelledby="new-trip">
@@ -142,6 +144,34 @@ export function PlannerForm({submitting, configStatus, hotelPricingAvailable, de
       <button type="button" className="advanced-toggle" aria-expanded={advanced} aria-controls="advanced-settings"
         onClick={() => setAdvanced(value => !value)}>更多规划选项 <ChevronDown size={15} className={advanced ? 'flipped' : ''}/></button>
       {advanced && <div id="advanced-settings" className="advanced-settings">
+        {hotel && <fieldset className="hotel-form-preferences">
+          <legend>住宿要求</legend>
+          <div className="field-pair">
+            <div><label htmlFor="hotel-nightly-max">每间每晚最高（元）</label>
+              <input id="hotel-nightly-max" type="number" min="1" max="1000000" value={hotelPreferences.nightly_max ?? ''}
+                placeholder="按总预算安排" onChange={event => setHotelPreferences(current =>
+                  ({...current, nightly_max: event.target.value ? Number(event.target.value) : null}))}/></div>
+            <div><label htmlFor="hotel-priority">优先考虑</label>
+              <select id="hotel-priority" value={hotelPreferences.priority ?? 'balanced'} onChange={event =>
+                setHotelPreferences(current => ({...current, priority: event.target.value as HotelPreferences['priority']}))}>
+                <option value="balanced">综合均衡</option><option value="value">性价比</option>
+                <option value="comfort">住得舒适</option><option value="location">位置方便</option>
+              </select></div>
+          </div>
+          <div className="field-pair">
+            <div><label htmlFor="hotel-bed">房型</label><select id="hotel-bed" value={hotelPreferences.bed_type ?? 'any'}
+              onChange={event => setHotelPreferences(current => ({...current, bed_type: event.target.value as HotelPreferences['bed_type']}))}>
+              <option value="any">不限</option><option value="double">大床房</option><option value="twin">双床房</option>
+            </select></div>
+            <div><label htmlFor="hotel-area">想住的区域</label><input id="hotel-area" maxLength={100}
+              value={hotelPreferences.area ?? ''} placeholder="例如西湖附近"
+              onChange={event => setHotelPreferences(current => ({...current, area: event.target.value}))}/></div>
+          </div>
+          <label><input type="checkbox" checked={hotelPreferences.breakfast ?? false}
+            onChange={event => setHotelPreferences(current => ({...current, breakfast: event.target.checked}))}/> 含早餐</label>
+          <label><input type="checkbox" checked={hotelPreferences.parking ?? false}
+            onChange={event => setHotelPreferences(current => ({...current, parking: event.target.checked}))}/> 有停车场</label>
+        </fieldset>}
         <div className="field-pair">
           <div>
             <label htmlFor="trip-pace">旅行节奏</label>

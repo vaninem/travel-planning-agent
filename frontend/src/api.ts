@@ -5,6 +5,18 @@ export type Status = 'queued' | 'running' | 'retrying' | 'succeeded' | 'dead';
 export type Stage = 'research' | 'draft' | 'validate' | 'complete';
 export type ConfigStatus = 'checking' | 'ready' | 'missing' | 'unreachable';
 
+export interface HotelPreferences {
+  nightly_min?: number | null;
+  nightly_max?: number | null;
+  priority?: 'balanced' | 'value' | 'comfort' | 'location';
+  min_stars?: number | null;
+  bed_type?: 'any' | 'double' | 'twin';
+  breakfast?: boolean;
+  parking?: boolean;
+  area?: string;
+  brand?: string;
+}
+
 export interface TripRequest {
   city: string;
   start_date: string;
@@ -19,6 +31,7 @@ export interface TripRequest {
   pace?: 'relaxed' | 'balanced' | 'packed';
   required_places?: string[];
   avoid_outdoors_in_rain?: boolean;
+  hotel_preferences?: HotelPreferences;
 }
 
 export interface Place {
@@ -33,6 +46,15 @@ export interface Place {
   pricing?: PlacePricing | null;
   source_url?: string | null;
   source_name?: string | null;
+  hotel_facts?: Record<string, unknown>;
+  preference_match?: {
+    matched: string[];
+    unverified: string[];
+    mismatches: string[];
+    eligible: boolean;
+    reason: string;
+    nightly_per_room?: number | null;
+  };
 }
 
 export interface PlacePricing {
@@ -106,6 +128,8 @@ export interface Itinerary {
   days: Day[];
   mode?: Mode;
   hotel: Place | null;
+  hotel_candidates?: Place[];
+  hotel_preferences?: HotelPreferences;
   lodging_search?: {
     source_url: string;
     source_name?: string;
@@ -118,6 +142,25 @@ export interface Itinerary {
   travel_links?: Array<{label: string; source_url: string; source_name: string; kind: string}>;
   budget_summary?: BudgetSummary | null;
   transit_fare_reference?: Array<{label: string; currency: string; amount: number; source_url: string}>;
+}
+
+export interface Conversation {
+  id: string;
+  revision: number;
+  job_id: string | null;
+  draft: Partial<TripRequest>;
+  messages: {role: 'user' | 'assistant'; content: string}[];
+  question: {id: string; prompt: string; multiple: boolean; choices: {id: string; label: string}[]} | null;
+  ready: boolean;
+  request: TripRequest | null;
+}
+
+export interface ConversationAnswer {
+  revision: number;
+  message_id: string;
+  message: string;
+  question_id: string | null;
+  choices: string[];
 }
 
 export interface Job {
@@ -183,6 +226,22 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function getJobs() {
   return api<{ jobs: Job[] }>('/jobs');
+}
+export function createConversation() {
+  return api<Conversation>('/conversations', {method: 'POST'});
+}
+export function getConversation(id: string) {
+  return api<Conversation>(`/conversations/${id}`);
+}
+export function answerConversation(id: string, answer: ConversationAnswer) {
+  return api<Conversation>(`/conversations/${id}/messages`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(answer),
+  });
+}
+export function planConversation(id: string, revision: number) {
+  return api<Job>(`/conversations/${id}/plan`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({revision}),
+  });
 }
 export function getJob(id: string) {
   return api<Job>(`/jobs/${id}`);

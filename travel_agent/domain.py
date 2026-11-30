@@ -13,6 +13,26 @@ Mode = Literal["fixture", "live"]
 DEFAULT_MEALS_PER_PERSON_DAY = 120.0
 
 
+class HotelPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+
+    nightly_min: float | None = Field(default=None, ge=0, le=1_000_000)
+    nightly_max: float | None = Field(default=None, gt=0, le=1_000_000)
+    priority: Literal["balanced", "value", "comfort", "location"] = "balanced"
+    min_stars: int | None = Field(default=None, ge=1, le=5)
+    bed_type: Literal["any", "double", "twin"] = "any"
+    breakfast: bool = False
+    parking: bool = False
+    area: str = Field(default="", max_length=100)
+    brand: str = Field(default="", max_length=80)
+
+    @model_validator(mode="after")
+    def price_range(self) -> "HotelPreferences":
+        if self.nightly_min is not None and self.nightly_max is not None and self.nightly_min > self.nightly_max:
+            raise ValueError("酒店每晚最低预算不能高于最高预算")
+        return self
+
+
 class TripRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
 
@@ -29,6 +49,7 @@ class TripRequest(BaseModel):
     pace: Literal["relaxed", "balanced", "packed"] = "balanced"
     required_places: list[ShortText] = Field(default_factory=list, max_length=12)
     avoid_outdoors_in_rain: bool = True
+    hotel_preferences: HotelPreferences = Field(default_factory=HotelPreferences)
 
     @model_validator(mode="after")
     def calendar_can_fit(self) -> "TripRequest":
@@ -42,7 +63,11 @@ class TripRequest(BaseModel):
         return [(self.start_date + timedelta(days=i)).isoformat() for i in range(self.days)]
 
     def payload(self) -> dict:
-        fields = {"meals_per_person_day"} if self.meals_per_person_day is None else None
+        fields = set()
+        if self.meals_per_person_day is None:
+            fields.add("meals_per_person_day")
+        if self.hotel_preferences == HotelPreferences():
+            fields.add("hotel_preferences")
         return self.model_dump(mode="json", exclude=fields)
 
 

@@ -75,6 +75,14 @@ CREATE TABLE IF NOT EXISTS job_events (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS job_events_cursor ON job_events(job_id, id);
+CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL,
+    job_id TEXT REFERENCES jobs(id), created_at REAL NOT NULL, updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversation_turns (
+    conversation_id TEXT NOT NULL REFERENCES conversations(id), message_id TEXT NOT NULL,
+    input TEXT NOT NULL, response TEXT NOT NULL, PRIMARY KEY(conversation_id, message_id)
+);
 """
 
 
@@ -116,30 +124,97 @@ class Store:
         self, request: dict[str, Any], mode: str, strategy: str, key: str | None, *, max_attempts: int = 4,
         legacy_request: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        serialized = encode(request)
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            old = db.execute("SELECT * FROM jobs WHERE idempotency_key = ?", (key,)).fetchone()
-            if old is not None:
-                same_request = old["request"] == serialized or (legacy_request is not None and old["request"] == encode(legacy_request))
-                if not same_request or (old["mode"], old["strategy"]) != (mode, strategy):
-                    raise JobConflict("幂等键已用于另一份旅行需求。")
-                return public_job(old), False
-            job_id = uuid.uuid4().hex
-            now = time.time()
-            db.execute(
-                """INSERT INTO jobs(id,idempotency_key,request,mode,strategy,status,stage,
-                                    max_attempts,available_at,created_at,updated_at)
-                   VALUES(?,?,?,?,?,'queued','research',?,?,?,?)""",
-                (job_id, key, serialized, mode, strategy, max_attempts, now, now, now),
-            )
-            row = self._find(db, job_id)
-            self._event(db, row, "queued", "旅行规划任务已提交。", now)
-            return public_job(row), True
+            return self._submit(db, request, mode, strategy, key, max_attempts, legacy_request)
+
+    def _submit(self, db: sqlite3.Connection, request: dict, mode: str, strategy: str,
+                key: str | None, max_attempts: int = 4, legacy_request: dict | None = None) -> tuple[dict, bool]:
+        serialized = encode(request)
+        old = db.execute("SELECT * FROM jobs WHERE idempotency_key = ?", (key,)).fetchone()
+        if old is not None:
+            same_request = old["request"] == serialized or (legacy_request is not None and old["request"] == encode(legacy_request))
+            if not same_request or (old["mode"], old["strategy"]) != (mode, strategy):
+                raise JobConflict("幂等键已用于另一份旅行需求。")
+            return public_job(old), False
+        job_id = uuid.uuid4().hex
+        now = time.time()
+        db.execute(
+            """INSERT INTO jobs(id,idempotency_key,request,mode,strategy,status,stage,
+                                max_attempts,available_at,created_at,updated_at)
+               VALUES(?,?,?,?,?,'queued','research',?,?,?,?)""",
+            (job_id, key, serialized, mode, strategy, max_attempts, now, now, now),
+        )
+        row = self._find(db, job_id)
+        self._event(db, row, "queued", "旅行规划任务已提交。", now)
+        return public_job(row), True
 
     def get(self, job_id: str) -> dict[str, Any]:
         with closing(self.connect()) as db:
             return public_job(self._find(db, job_id))
+
+    @staticmethod
+    def _conversation(db: sqlite3.Connection, conversation_id: str) -> dict:
+        row = db.execute("SELECT * FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
+        if row is None:
+            raise JobMissing(conversation_id)
+        return {"id": row["id"], "revision": row["revision"], "job_id": row["job_id"],
+                **json.loads(row["state"])}
+
+    def create_conversation(self, state: dict) -> dict:
+        identifier = uuid.uuid4().hex
+        now = time.time()
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT INTO conversations(id,state,created_at,updated_at) VALUES(?,?,?,?)",
+                       (identifier, encode(state), now, now))
+            return self._conversation(db, identifier)
+
+    def get_conversation(self, identifier: str) -> dict:
+        with closing(self.connect()) as db:
+            return self._conversation(db, identifier)
+
+    def conversation_turn(self, identifier: str, message_id: str, incoming: dict) -> dict | None:
+        with closing(self.connect()) as db:
+            self._conversation(db, identifier)
+            row = db.execute("SELECT * FROM conversation_turns WHERE conversation_id=? AND message_id=?",
+                             (identifier, message_id)).fetchone()
+            if row is None:
+                return None
+            if row["input"] != encode(incoming):
+                raise JobConflict("这条消息已用于另一份回答，请重新发送。")
+            return json.loads(row["response"])
+
+    def save_conversation_turn(self, identifier: str, revision: int, message_id: str,
+                               incoming: dict, state: dict) -> dict:
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            previous = db.execute("SELECT * FROM conversation_turns WHERE conversation_id=? AND message_id=?",
+                                  (identifier, message_id)).fetchone()
+            if previous:
+                if previous["input"] != encode(incoming):
+                    raise JobConflict("这条消息已用于另一份回答，请重新发送。")
+                return json.loads(previous["response"])
+            current = self._conversation(db, identifier)
+            if current["revision"] != revision:
+                raise JobConflict("对话已更新，请加载最新消息后重试。")
+            db.execute("UPDATE conversations SET state=?, revision=revision+1, job_id=NULL, updated_at=? WHERE id=?",
+                       (encode(state), time.time(), identifier))
+            result = self._conversation(db, identifier)
+            db.execute("INSERT INTO conversation_turns VALUES(?,?,?,?)",
+                       (identifier, message_id, encode(incoming), encode(result)))
+            return result
+
+    def plan_conversation(self, identifier: str, revision: int, request: dict, mode: str, strategy: str) -> tuple[dict, bool]:
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            current = self._conversation(db, identifier)
+            if current["revision"] != revision:
+                raise JobConflict("对话已更新，请确认最新需求。")
+            if not current.get("ready") or current.get("request") != request:
+                raise JobConflict("请先补齐旅行需求。")
+            job, created = self._submit(db, request, mode, strategy, f"conversation:{identifier}:{revision}")
+            db.execute("UPDATE conversations SET job_id=?,updated_at=? WHERE id=?", (job["id"], time.time(), identifier))
+            return job, created
 
     def list_jobs(self, limit: int, *, status: str | None = None) -> list[dict[str, Any]]:
         with closing(self.connect()) as db:

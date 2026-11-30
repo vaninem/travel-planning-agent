@@ -68,6 +68,7 @@ export function ItineraryView({itinerary, jobId, requestedBudget, mode, onSave}:
   });
   const showForecast = forecastDays.some(day => day.weather);
   const hotel = itinerary.hotel;
+  const hotelAlternatives = (itinerary.hotel_candidates ?? []).filter(candidate => candidate.poi_id !== hotel?.poi_id);
   const lodgingLinks = lodgingSearchLinks(itinerary);
   const day = itinerary.days[dayIndex] ?? itinerary.days[0];
   const sourceStops = day?.stops ?? noStops;
@@ -220,8 +221,8 @@ export function ItineraryView({itinerary, jobId, requestedBudget, mode, onSave}:
         </article>;
       })}</div>
     </section>}
-    {(hotel || lodgingLinks.length > 0 || Boolean(itinerary.guides?.length) || Boolean(itinerary.travel_links?.length) || Boolean(itinerary.transit_fare_reference?.length)) && <section className="panel trip-details" aria-label="行程详情">
-      {(hotel || lodgingLinks.length > 0) && <div className="detail-item">
+    {(hotel || hotelAlternatives.length > 0 || lodgingLinks.length > 0 || Boolean(itinerary.guides?.length) || Boolean(itinerary.travel_links?.length) || Boolean(itinerary.transit_fare_reference?.length)) && <section className="panel trip-details" aria-label="行程详情">
+      {(hotel || hotelAlternatives.length > 0 || lodgingLinks.length > 0) && <div className="detail-item">
         <span className="section-icon"><Hotel size={17}/></span>
         <div>
           <h3>{hotel ? '住宿候选' : '查找住宿'}</h3>
@@ -229,7 +230,24 @@ export function ItineraryView({itinerary, jobId, requestedBudget, mode, onSave}:
             <button className="text-button detail-place" onClick={() => setSelected(hotel.poi_id)}>{hotel.name}</button>
             {hotel.address && <p>{hotel.address}</p>}
             <HotelPrice pricing={hotel.pricing}/><PlaceLinks place={hotel} hotel/>
+            {hotel.preference_match && <div className="hotel-matching">
+              <p>{hotel.preference_match.reason}</p>
+              {!!hotel.preference_match.matched.length && <p className="hotel-matched">已确认 · {hotel.preference_match.matched.join(' · ')}</p>}
+              {!!hotel.preference_match.unverified.length && <p>供应商信息待确认 · {hotel.preference_match.unverified.join(' · ')}</p>}
+            </div>}
           </>}
+          {!hotel && hotelAlternatives.length > 0 && <p>当前候选与部分住宿要求不符，可查看下方差异后调整要求。</p>}
+          {!!hotelAlternatives.length && <details className="hotel-alternatives">
+            <summary>比较其他酒店（{hotelAlternatives.length}）</summary>
+            {hotelAlternatives.map(candidate => <article key={candidate.poi_id}>
+              <strong>{candidate.name}</strong>
+              <p>{candidate.address}</p><HotelPrice pricing={candidate.pricing}/>
+              {!!candidate.preference_match?.matched.length && <p>已确认 · {candidate.preference_match.matched.join(' · ')}</p>}
+              {!!candidate.preference_match?.mismatches.length && <p>与要求不符 · {candidate.preference_match.mismatches.join(' · ')}</p>}
+              {!!candidate.preference_match?.unverified.length && <p>待确认 · {candidate.preference_match.unverified.join(' · ')}</p>}
+              <PlaceLinks place={candidate} hotel/>
+            </article>)}
+          </details>}
           {lodgingLinks.length > 0 && <>
             <p>{hotel ? '可按行程日期和人数查看房价与可订情况。' : '暂未核实酒店候选。可按行程日期和人数查找住宿。'}</p>
             <div className="place-links">{lodgingLinks.map(({href, label}) => <a key={href} href={href}

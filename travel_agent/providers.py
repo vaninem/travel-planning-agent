@@ -303,6 +303,8 @@ class AMapProvider:
         params = {"region": city, "city_limit": "true", "page_size": 12}
         if hotels or query == "旅游景点":
             params["types"] = "100000" if hotels else "110000"
+            if hotels and query != "酒店":
+                params["keywords"] = query
         else:
             params["keywords"] = query
         payload = self._get("/v5/place/text", params)
@@ -339,7 +341,9 @@ class AMapProvider:
         nights, rooms = lodging_scope(request)
         if not nights:
             return []
-        nearby = self._places(city, "酒店", hotels=True)
+        from .hotels import hotel_query
+
+        nearby = self._places(city, hotel_query(request), hotels=True)
         if not nearby:
             return []
         fallback = lodging_search(request)

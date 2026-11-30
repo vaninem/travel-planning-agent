@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .budget import build_budget_summary
+from .conversation import ConversationTurn, advance_conversation, initial_conversation
 from .domain import DEFAULT_MEALS_PER_PERSON_DAY, Mode, ProviderError, Strategy, TripRequest
 from .edits import change_day, verify_edit_version
 from .forecast import fetch_daily_forecast
@@ -38,6 +39,13 @@ class ItineraryEdit(BaseModel):
     revision: int = Field(ge=1)
     day_index: int = Field(ge=0)
     poi_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=128)]] = Field(max_length=12)
+
+
+class ConversationPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=0)
+    mode: Mode = "live"
+    strategy: Strategy = "verified"
 
 
 IdempotencyHeader = Annotated[str | None, Header(min_length=1, max_length=128)]
@@ -129,6 +137,46 @@ def create_app(*, database: Path | None = None, queue: QueueSignal | None = None
     @app.get("/api/jobs")
     def history(limit: Annotated[int, Query(ge=1, le=200)] = 50, status: JobState | None = None):
         return {"jobs": store.list_jobs(limit, status=status)}
+
+    @app.post("/api/conversations", status_code=201)
+    def create_conversation():
+        return store.create_conversation(initial_conversation())
+
+    @app.get("/api/conversations/{conversation_id}")
+    def get_conversation(conversation_id: str):
+        return store.get_conversation(conversation_id)
+
+    @app.post("/api/conversations/{conversation_id}/messages")
+    def conversation_message(conversation_id: str, turn: ConversationTurn):
+        incoming = turn.model_dump(mode="json")
+        if previous := store.conversation_turn(conversation_id, turn.message_id, incoming):
+            return previous
+        current = store.get_conversation(conversation_id)
+        try:
+            state = advance_conversation(current, turn)
+        except JobConflict:
+            raise
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        return store.save_conversation_turn(conversation_id, turn.revision, turn.message_id, incoming, state)
+
+    @app.post("/api/conversations/{conversation_id}/plan", status_code=202)
+    def conversation_plan(conversation_id: str, plan: ConversationPlan, response: Response):
+        current = store.get_conversation(conversation_id)
+        if not current.get("ready") or not current.get("request"):
+            raise HTTPException(422, "请先补齐旅行需求。")
+        request = TripRequest.model_validate(current["request"])
+        if plan.mode == "live" and not live_available():
+            raise HTTPException(503, "实时服务尚未配置，请先完成服务配置。")
+        if plan.mode == "fixture" and city_key(request.city) not in PLACES:
+            raise HTTPException(422, "示例数据暂未收录该城市。")
+        job, created = store.plan_conversation(conversation_id, plan.revision, request.payload(), plan.mode, plan.strategy)
+        if created:
+            app.state.queue.publish(job["id"])
+        else:
+            response.status_code = 200
+        response.headers["Location"] = f"/api/jobs/{job['id']}"
+        return job
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str):

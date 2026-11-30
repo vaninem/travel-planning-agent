@@ -94,6 +94,7 @@ class CtripWendao:
             "travelers": request.travelers,
             "request_hotels": with_lodging,
             "total_budget_cny": request.budget,
+            "hotel_preferences": request.hotel_preferences.model_dump(mode="json"),
         }
         query = (
             "请按下面的旅行条件查询可查看的景点门票页面。仅当需要住宿时，也返回酒店详情页。"

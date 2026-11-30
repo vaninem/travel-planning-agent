@@ -8,6 +8,7 @@ import {
 } from './api';
 import type { ConfigStatus, Job, JobEvent, Strategy, TripRequest } from './api';
 import { PlannerForm } from './PlannerForm';
+import { ConversationPlanner } from './ConversationPlanner';
 import { Progress } from './Progress';
 import type { Connection } from './Progress';
 import { ItineraryView } from './ItineraryView';
@@ -31,6 +32,7 @@ function saveJobId(id: string) {
 
 export function App() {
   const [view, setView] = useState<'plan' | 'history'>('plan');
+  const [entryMode, setEntryMode] = useState<'chat' | 'form'>('chat');
   const [jobId, setJobId] = useState<string | null>(storedJobId);
   const [job, setJob] = useState<Job | null>(null);
   const [events, setEvents] = useState<JobEvent[]>([]);
@@ -285,14 +287,22 @@ export function App() {
           <div className="hero-content">
             <div className="hero-kicker"><span/> 智能旅行规划</div>
             <h1 id="hero-heading">下一站，去哪儿？</h1>
-            <p>选个城市和出发日期，把想去的地方排进每一天。</p>
+            <p>聊聊想去哪里、想怎么住，把这趟旅行一起安排好。</p>
           </div>
           <div className="hero-place"><MapPin size={14}/> 封面 · 上海黄浦江畔</div>
         </section>
-        <div className="workspace">
-          <PlannerForm submitting={submitting} configStatus={configStatus} hotelPricingAvailable={hotelPricingAvailable}
+        <div className={entryMode === 'chat' ? 'workspace conversation-workspace' : 'workspace'}>
+          <div className="planning-entry">
+            <div className="entry-tabs" aria-label="规划方式">
+              <button type="button" aria-pressed={entryMode === 'chat'} onClick={() => setEntryMode('chat')}>对话规划</button>
+              <button type="button" aria-pressed={entryMode === 'form'} onClick={() => setEntryMode('form')}>填写表单</button>
+            </div>
+            {entryMode === 'chat' ? <ConversationPlanner configStatus={configStatus} onPlanned={next => {selectJob(next); void loadHistory();}}
+              onNew={clearSelection} onRefreshConfig={() => void loadConfig()}/> :
+              <PlannerForm submitting={submitting} configStatus={configStatus} hotelPricingAvailable={hotelPricingAvailable}
             defaultMealsPerPersonDay={defaultMealsPerPersonDay}
-            error={formError} onSubmit={(request, strategy) => void submit(request, strategy)} onRefreshConfig={() => void loadConfig()}/>
+            error={formError} onSubmit={(request, strategy) => void submit(request, strategy)} onRefreshConfig={() => void loadConfig()}/>}
+          </div>
           <div className="work-column" ref={loadingRef}>
             {selectedJob && <Progress key={selectedJob.id} job={selectedJob} events={events} connection={connection} onRefresh={refreshSelected}/>}
             {selectedError && <section className="panel state-panel" role="alert">
@@ -305,7 +315,7 @@ export function App() {
               : !jobId ? <section className="panel state-panel empty-plan">
                 <div className="state-icon"><MapIcon size={24}/></div>
                 <h2>行程将在这里显示</h2>
-                <p>填写目的地和日期，生成每日路线、费用及住宿信息。</p>
+                <p>先聊聊出行需求，确认后生成每日路线、费用和住宿推荐。</p>
               </section>
                 : !selectedError && <section className="panel state-panel">
                   <div className="state-icon"><MapIcon size={23}/></div>
