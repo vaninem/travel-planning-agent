@@ -15,9 +15,11 @@ frontend/.env.*.local
 
 # Portfolio documentation: keep the current README screenshots only.
 /docs/*
-!/docs/demo-nanjing-itinerary.png
-!/docs/demo-nanjing-budget.png
-!/docs/demo-nanjing-planner.png
-!/docs/demo-nanjing-itinerary-detail.png
-!/docs/demo-shanghai.png
-!/docs/demo-seattle.png
+!/docs/demo-current-conversation.png
+!/docs/demo-current-requirements.png
+!/docs/demo-current-itinerary.png
+!/docs/demo-current-hotel.png
+!/docs/demo-current-hotel-comparison.png
+!/docs/demo-current-map.png
+!/docs/demo-current-weather.png
+!/docs/demo-current-progress.png
